@@ -7,7 +7,7 @@
   },
   "dependencies": {
     "express": "^4.18.2",
-    "@distube/ytdl-core": "^4.13.5",
-    "cors": "^2.8.5"
+    "cors": "^2.8.5",
+    "play-dl": "^1.9.7"
   }
 }
