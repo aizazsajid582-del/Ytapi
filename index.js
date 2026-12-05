@@ -1,7 +1,6 @@
 const express = require('express');
 const cors = require('cors');
-const ytdlModule = require('@distube/ytdl-core');
-const ytdl = ytdlModule.default || ytdlModule;
+const playdl = require('play-dl');
 
 const app = express();
 app.use(cors());
@@ -14,33 +13,29 @@ app.get('/download', async (req, res) => {
     }
 
     try {
-        if (!ytdl.validateURL(videoUrl)) {
+        // Link valid hai ya nahi check karna
+        if (!playdl.yt_validate(videoUrl)) {
             return res.status(400).json({ error: 'Invalid YouTube URL' });
         }
 
-        console.log('Fetching info for:', videoUrl);
+        console.log('Fetching stream for:', videoUrl);
         
-        // Pehle info fetch karenge taake error jaldi pakra jaye
-        const info = await ytdl.getInfo(videoUrl);
-        
-        console.log('Starting download stream...');
-        const stream = ytdl.downloadFromInfo(info, { 
-            filter: 'audioonly', 
-            quality: 'highestaudio',
-            highWaterMark: 1 << 25
-        });
+        // Audio stream fetch karna
+        const stream = await playdl.stream(videoUrl, { quality: 2 }); // 2 means highest audio
 
+        // Content-Type set karna taake WhatsApp samajh sake
         res.setHeader('Content-Type', 'audio/mp4');
 
-        // ERROR HANDLING (Sabse ahem step)
-        stream.on('error', (err) => {
+        // Error handling for stream
+        stream.stream.on('error', (err) => {
             console.error('Stream Error:', err.message);
             if (!res.headersSent) {
                 res.status(500).json({ error: 'Stream failed', details: err.message });
             }
         });
 
-        stream.pipe(res);
+        // Stream ko response mein bhejna
+        stream.stream.pipe(res);
 
     } catch (error) {
         console.error('API Error:', error.message);
