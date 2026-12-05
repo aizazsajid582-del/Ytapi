@@ -6,27 +6,34 @@ const app = express();
 app.use(cors());
 
 app.get('/download', async (req, res) => {
-    const videoUrl = req.query.url;
+    let videoUrl = req.query.url;
     
     if (!videoUrl) {
         return res.status(400).json({ error: 'Please provide a YouTube URL' });
     }
 
     try {
-        // Link valid hai ya nahi check karna
-        if (!playdl.yt_validate(videoUrl)) {
-            return res.status(400).json({ error: 'Invalid YouTube URL' });
+        // YouTube URL se sirf Video ID nikalna
+        let videoId = '';
+        if (videoUrl.includes('v=')) {
+            videoId = videoUrl.split('v=')[1].split('&')[0];
+        } else if (videoUrl.includes('youtu.be/')) {
+            videoId = videoUrl.split('youtu.be/')[1].split('?')[0];
+        } else if (videoUrl.includes('/shorts/')) {
+            videoId = videoUrl.split('/shorts/')[1].split('?')[0];
+        } else {
+            videoId = videoUrl; // Agar direct ID pass ho rahi ho
         }
 
-        console.log('Fetching stream for:', videoUrl);
-        
-        // Audio stream fetch karna
-        const stream = await playdl.stream(videoUrl, { quality: 2 }); // 2 means highest audio
+        if (!videoId) throw new Error('Invalid YouTube URL Format');
 
-        // Content-Type set karna taake WhatsApp samajh sake
+        console.log('Downloading Video ID:', videoId);
+        
+        // play-dl ko clean URL dena
+        const stream = await playdl.stream(`https://www.youtube.com/watch?v=${videoId}`, { quality: 2 });
+
         res.setHeader('Content-Type', 'audio/mp4');
 
-        // Error handling for stream
         stream.stream.on('error', (err) => {
             console.error('Stream Error:', err.message);
             if (!res.headersSent) {
@@ -34,7 +41,6 @@ app.get('/download', async (req, res) => {
             }
         });
 
-        // Stream ko response mein bhejna
         stream.stream.pipe(res);
 
     } catch (error) {
