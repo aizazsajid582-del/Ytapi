@@ -5,7 +5,6 @@ import { Readable } from 'node:stream';
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// API ko fast rakhne ke liye client ko cache karenge
 let ytClient = null;
 
 async function getClient() {
@@ -14,8 +13,7 @@ async function getClient() {
             lang: 'en',
             location: 'US',
             retrieve_player: true,
-            enable_session_cache: true,
-            client_type: 'ANDROID' // Yeh line YouTube ka block bypass karti hai
+            enable_session_cache: true
         });
     }
     return ytClient;
@@ -27,18 +25,18 @@ app.get('/download', async (req, res) => {
 
     try {
         const yt = await getClient();
-        const info = await yt.getInfo(videoId);
         
-        // Best Audio format select karna
-        const format = info.chooseFormat({ type: 'audio', quality: 'best' });
-        if (!format) throw new Error('No audio format found');
+        // Naya aur simple tareeqa direct download karne ka
+        const stream = await yt.download(videoId, {
+            type: 'audio',
+            quality: 'best',
+            format: 'mp4' // Force mp4 (m4a) format for WhatsApp
+        });
 
-        const stream = await info.download({ format });
-
-        res.header('Content-Type', format.mime_type);
+        res.header('Content-Type', 'audio/mp4');
         res.header('Content-Disposition', `attachment; filename="${videoId}.m4a"`);
         
-        // WebStream ko Node Stream mein convert karke bhejna
+        // Stream ko Node.js format mein convert karke send karna
         const nodeStream = Readable.fromWeb(stream);
         nodeStream.pipe(res);
 
@@ -48,4 +46,4 @@ app.get('/download', async (req, res) => {
     }
 });
 
-app.listen(PORT, () => console.log(`HACKER 47 POWER API V2 running on port ${PORT}`));
+app.listen(PORT, () => console.log(`HACKER 47 POWER API running on port ${PORT}`));
