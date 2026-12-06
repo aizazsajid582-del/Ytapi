@@ -1,53 +1,39 @@
 import express from 'express';
-import { Innertube } from 'youtubei.js';
-import { Readable } from 'node:stream';
+import ytDlp from 'youtube-dl-exec';
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-let ytClient = null;
-
-async function getClient() {
-    if (!ytClient) {
-        ytClient = await Innertube.create({
-            lang: 'en',
-            location: 'US',
-            retrieve_player: true,
-            enable_session_cache: true,
-            client_type: 'IOS' // YEH LINE ERROR FIX KAREGI
-        });
-    }
-    return ytClient;
-}
-
 app.get('/download', async (req, res) => {
     const videoId = req.query.id;
-    if (!videoId) return res.status(400).json({ error: 'Video ID required' });
+    if (!videoId) return res.status(400).json({ error: 'Video ID is required' });
 
     try {
-        const yt = await getClient();
+        const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
         
-        console.log(`Fetching Info for ID: ${videoId}`);
-        // Pehle video ki info fetch karenge
-        const info = await yt.getInfo(videoId);
-        
-        // Sirf Audio format select karenge
-        const format = info.chooseFormat({ type: 'audio', quality: 'best' });
-        if (!format) throw new Error('No audio format found');
+        // yt-dlp engine use kar rahe hain (Sabse taqatwar engine)
+        const stream = ytDlp.exec(videoUrl, {
+            format: 'bestaudio[ext=m4a]/bestaudio',
+            output: '-', // Stream to stdout
+            quiet: true,
+            noWarnings: true
+        });
 
-        console.log(`Starting download...`);
-        const stream = await info.download({ format });
-
-        res.header('Content-Type', format.mime_type || 'audio/mp4');
+        res.header('Content-Type', 'audio/mp4');
         res.header('Content-Disposition', `attachment; filename="${videoId}.m4a"`);
         
-        const nodeStream = Readable.fromWeb(stream);
-        nodeStream.pipe(res);
+        stream.stdout.pipe(res);
+
+        // Error handling
+        stream.on('error', (err) => {
+            console.error('yt-dlp Error:', err.message);
+            if (!res.headersSent) res.status(500).json({ error: 'Download failed' });
+        });
 
     } catch (error) {
-        console.error('Download Error:', error.message);
+        console.error('API Error:', error.message);
         res.status(500).json({ error: error.message });
     }
 });
 
-app.listen(PORT, () => console.log(`HACKER 47 POWER API running on port ${PORT}`));
+app.listen(PORT, () => console.log(`✅ My Custom API running on port ${PORT}`));
