@@ -1,5 +1,5 @@
 {
-  "name": "ytapi",
+  "name": "my-custom-api",
   "version": "1.0.0",
   "type": "module",
   "main": "index.js",
@@ -8,6 +8,6 @@
   },
   "dependencies": {
     "express": "^4.18.2",
-    "youtubei.js": "^12.0.0"
+    "youtube-dl-exec": "^3.0.3"
   }
 }
