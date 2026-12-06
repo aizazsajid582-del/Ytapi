@@ -27,7 +27,7 @@ async function getInnertube() {
       retrieve_player: true,
       enable_session_cache: true
     })
-      .then(client => {
+      .then((client) => {
         innertube = client;
         return client;
       })
@@ -61,7 +61,7 @@ function selectAudioFormat(info) {
   const formats = info.streaming_data?.adaptive_formats || [];
 
   const mp4 = formats
-    .filter(format =>
+    .filter((format) =>
       format.mime_type?.startsWith('audio/mp4') &&
       format.mime_type.includes('mp4a')
     )
@@ -70,7 +70,7 @@ function selectAudioFormat(info) {
   if (mp4.length) return mp4[0];
 
   const webm = formats
-    .filter(format =>
+    .filter((format) =>
       format.mime_type?.startsWith('audio/webm') &&
       format.mime_type.includes('opus')
     )
@@ -107,7 +107,7 @@ app.get('/', (req, res) => {
   res.json({
     status: true,
     service: 'HACKER 47 POWER API',
-    version: '1.1.1'
+    version: '1.1.2'
   });
 });
 
@@ -159,7 +159,7 @@ app.get('/download', authenticate, async (req, res) => {
         audioStream?.cancel?.();
         audioStream?.destroy?.();
       } catch {
-        // Client disconnected; cleanup is best-effort.
+        // Best-effort cleanup after client disconnect.
       }
     }
   });
@@ -168,10 +168,24 @@ app.get('/download', authenticate, async (req, res) => {
     console.log(`[Download] Starting request for ${videoId}`);
 
     const client = await getInnertube();
+
     if (timedOut || res.destroyed) return;
 
-    console.log(`[Download] Getting video info: ${videoId}`);
-    const info = await client.getBasicInfo(videoId);
+    let info;
+
+    // Try iOS client first. Its audio formats may contain direct URLs.
+    try {
+      console.log(`[Download] Getting video info with IOS client: ${videoId}`);
+      info = await client.getBasicInfo(videoId, { client: 'IOS' });
+    } catch (iosError) {
+      console.error('[Download] IOS client failed:', iosError?.message);
+
+      if (timedOut || res.destroyed) return;
+
+      console.log(`[Download] Trying WEB client: ${videoId}`);
+      info = await client.getBasicInfo(videoId, { client: 'WEB' });
+    }
+
     if (timedOut || res.destroyed) return;
 
     const format = selectAudioFormat(info);
@@ -205,6 +219,10 @@ app.get('/download', authenticate, async (req, res) => {
       `[Download] Selected format: itag=${format.itag}, mime=${mimeType}`
     );
 
+    console.log(
+      `[Download] Format has direct URL: ${Boolean(format.url)}`
+    );
+
     audioStream = await info.download({ itag: format.itag });
 
     if (timedOut || res.destroyed) {
@@ -231,7 +249,7 @@ app.get('/download', authenticate, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
 
-    source.on('error', error => {
+    source.on('error', (error) => {
       console.error(`[Download] Stream error for ${videoId}:`, error);
 
       if (!res.headersSent) {
