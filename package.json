@@ -1,13 +1,18 @@
+
 {
-  "name": "youtube-audio-api",
-  "version": "1.0.0",
+  "name": "hacker47-power-api",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
   "main": "index.js",
   "scripts": {
     "start": "node index.js"
   },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
-    "express": "^4.18.2",
-    "cors": "^2.8.5",
-    "play-dl": "^1.9.7"
+    "express": "4.21.2",
+    "youtubei.js": "18.3.0"
   }
 }
