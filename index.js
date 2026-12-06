@@ -14,7 +14,7 @@ async function getClient() {
             location: 'US',
             retrieve_player: true,
             enable_session_cache: true,
-            client_type: 'ANDROID' // YEH LINE YOUTUBE KO BLOCK KARNE SE ROKEGI
+            client_type: 'IOS' // YEH LINE ERROR FIX KAREGI
         });
     }
     return ytClient;
@@ -27,22 +27,25 @@ app.get('/download', async (req, res) => {
     try {
         const yt = await getClient();
         
-        console.log(`Fetching audio for: ${videoId}`);
-        const stream = await yt.download(videoId, {
-            type: 'audio',
-            quality: 'best',
-            format: 'mp4'
-        });
+        console.log(`Fetching Info for ID: ${videoId}`);
+        // Pehle video ki info fetch karenge
+        const info = await yt.getInfo(videoId);
+        
+        // Sirf Audio format select karenge
+        const format = info.chooseFormat({ type: 'audio', quality: 'best' });
+        if (!format) throw new Error('No audio format found');
 
-        res.header('Content-Type', 'audio/mp4');
+        console.log(`Starting download...`);
+        const stream = await info.download({ format });
+
+        res.header('Content-Type', format.mime_type || 'audio/mp4');
         res.header('Content-Disposition', `attachment; filename="${videoId}.m4a"`);
         
         const nodeStream = Readable.fromWeb(stream);
         nodeStream.pipe(res);
 
     } catch (error) {
-        // Asal error ko console mein print karega taake pata chale
-        console.error('Download Error Details:', error);
+        console.error('Download Error:', error.message);
         res.status(500).json({ error: error.message });
     }
 });
