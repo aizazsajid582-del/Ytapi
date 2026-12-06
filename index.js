@@ -1,15 +1,12 @@
-
 import express from 'express';
 import { Innertube } from 'youtubei.js';
 import { Readable } from 'node:stream';
 
 const app = express();
 
-const PORT = Number(process.env.PORT || 3000);
+const PORT = Number(process.env.PORT || 8080);
 const API_KEY = process.env.API_KEY || '';
-const REQUEST_TIMEOUT = Number(
-  process.env.REQUEST_TIMEOUT || 120000
-);
+const REQUEST_TIMEOUT = Number(process.env.REQUEST_TIMEOUT || 120000);
 
 app.disable('x-powered-by');
 
@@ -50,9 +47,7 @@ function authenticate(req, res, next) {
   if (!API_KEY) return next();
 
   if (req.get('x-api-key') !== API_KEY) {
-    return res.status(401).json({
-      error: 'Unauthorized'
-    });
+    return res.status(401).json({ error: 'Unauthorized' });
   }
 
   next();
@@ -65,31 +60,43 @@ function authenticate(req, res, next) {
 function selectAudioFormat(info) {
   const formats = info.streaming_data?.adaptive_formats || [];
 
-  // Prefer MP4/AAC.
   const mp4 = formats
     .filter(format =>
       format.mime_type?.startsWith('audio/mp4') &&
       format.mime_type.includes('mp4a')
     )
-    .sort((a, b) =>
-      (b.bitrate || 0) - (a.bitrate || 0)
-    );
+    .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
 
-  if (mp4.length) {
-    return mp4[0];
-  }
+  if (mp4.length) return mp4[0];
 
-  // Fallback to WebM/Opus.
   const webm = formats
     .filter(format =>
       format.mime_type?.startsWith('audio/webm') &&
       format.mime_type.includes('opus')
     )
-    .sort((a, b) =>
-      (b.bitrate || 0) - (a.bitrate || 0)
-    );
+    .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
 
   return webm[0] || null;
+}
+
+// --------------------------------------------------
+// STREAM CONVERSION
+// --------------------------------------------------
+
+function toNodeReadable(stream) {
+  if (stream instanceof Readable) {
+    return stream;
+  }
+
+  if (stream && typeof stream.getReader === 'function') {
+    return Readable.fromWeb(stream);
+  }
+
+  if (stream && typeof stream[Symbol.asyncIterator] === 'function') {
+    return Readable.from(stream);
+  }
+
+  throw new Error('Unsupported audio stream type returned by youtubei.js');
 }
 
 // --------------------------------------------------
@@ -100,7 +107,7 @@ app.get('/', (req, res) => {
   res.json({
     status: true,
     service: 'HACKER 47 POWER API',
-    version: '1.1.0'
+    version: '1.1.1'
   });
 });
 
@@ -119,31 +126,52 @@ app.get('/download', authenticate, async (req, res) => {
   }
 
   let source;
+  let audioStream;
   let timedOut = false;
+  let finished = false;
 
   const timeout = setTimeout(() => {
     timedOut = true;
 
+    console.error(`[Download] Request timed out for ${videoId}`);
+
     if (!res.headersSent) {
-      res.status(504).json({
-        error: 'Download timed out'
-      });
+      res.status(504).json({ error: 'Download timed out' });
     } else {
       res.destroy();
     }
 
-    source?.destroy();
+    try {
+      source?.destroy();
+      audioStream?.cancel?.();
+      audioStream?.destroy?.();
+    } catch (error) {
+      console.error('[Download] Timeout cleanup error:', error.message);
+    }
   }, REQUEST_TIMEOUT);
 
   timeout.unref();
 
-  try {
-    const client = await getInnertube();
+  res.on('close', () => {
+    if (!finished) {
+      try {
+        source?.destroy();
+        audioStream?.cancel?.();
+        audioStream?.destroy?.();
+      } catch {
+        // Client disconnected; cleanup is best-effort.
+      }
+    }
+  });
 
+  try {
+    console.log(`[Download] Starting request for ${videoId}`);
+
+    const client = await getInnertube();
     if (timedOut || res.destroyed) return;
 
+    console.log(`[Download] Getting video info: ${videoId}`);
     const info = await client.getBasicInfo(videoId);
-
     if (timedOut || res.destroyed) return;
 
     const format = selectAudioFormat(info);
@@ -154,43 +182,49 @@ app.get('/download', authenticate, async (req, res) => {
       });
     }
 
-    const mimeType = format.mime_type.split(';')[0];
+    if (!format.itag) {
+      throw new Error('Selected audio format has no itag');
+    }
 
-    const extension = mimeType === 'audio/mp4'
-      ? 'm4a'
-      : 'webm';
+    const mimeType = String(format.mime_type || '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
 
-    const safeTitle = String(
-      info.basic_info?.title || videoId
-    )
+    const extension = mimeType === 'audio/mp4' ? 'm4a' : 'webm';
+
+    const safeTitle = String(info.basic_info?.title || videoId)
       .replace(/[^\w\s.-]/g, '')
       .trim()
       .slice(0, 100) || videoId;
 
-    const author = String(
-      info.basic_info?.author || 'Unknown'
-    ).slice(0, 100);
+    const author = String(info.basic_info?.author || 'Unknown')
+      .slice(0, 100);
 
-    // Download the selected format by its actual itag.
-    const audioStream = await info.download({
-      itag: format.itag
-    });
+    console.log(
+      `[Download] Selected format: itag=${format.itag}, mime=${mimeType}`
+    );
+
+    audioStream = await info.download({ itag: format.itag });
 
     if (timedOut || res.destroyed) {
-      audioStream.cancel?.();
+      try {
+        audioStream?.cancel?.();
+        audioStream?.destroy?.();
+      } catch {
+        // Best-effort cleanup.
+      }
       return;
     }
 
-    source = Readable.fromWeb(audioStream);
+    source = toNodeReadable(audioStream);
 
     res.status(200);
-
     res.setHeader('Content-Type', mimeType);
     res.setHeader(
       'Content-Disposition',
       `attachment; filename="${videoId}.${extension}"`
     );
-
     res.setHeader('X-Audio-Extension', extension);
     res.setHeader('X-Audio-Title', encodeURIComponent(safeTitle));
     res.setHeader('X-Audio-Artist', encodeURIComponent(author));
@@ -198,28 +232,32 @@ app.get('/download', authenticate, async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
 
     source.on('error', error => {
-      console.error('Stream error:', error.message);
+      console.error(`[Download] Stream error for ${videoId}:`, error);
 
       if (!res.headersSent) {
-        res.status(502).json({
-          error: 'Audio stream failed'
-        });
+        res.status(502).json({ error: 'Audio stream failed' });
       } else {
         res.destroy(error);
       }
     });
 
-    source.pipe(res);
+    source.on('end', () => {
+      finished = true;
+      console.log(`[Download] Stream completed for ${videoId}`);
+    });
 
+    source.pipe(res);
   } catch (error) {
-    console.error('Download error:', error.message);
+    console.error(`[Download] Full error for ${videoId}:`, error);
+    console.error('[Download] Message:', error?.message);
+    console.error('[Download] Stack:', error?.stack);
+    console.error('[Download] Cause:', error?.cause);
 
     if (res.headersSent || res.destroyed) {
       return res.destroy();
     }
 
-    const message = error.message || '';
-
+    const message = String(error?.message || '');
     let status = 502;
     let reason = 'Unable to retrieve audio';
 
@@ -237,9 +275,9 @@ app.get('/download', authenticate, async (req, res) => {
     }
 
     res.status(status).json({
-      error: reason
+      error: reason,
+      detail: message || 'Unknown error'
     });
-
   } finally {
     clearTimeout(timeout);
   }
@@ -250,9 +288,7 @@ app.get('/download', authenticate, async (req, res) => {
 // --------------------------------------------------
 
 app.use((req, res) => {
-  res.status(404).json({
-    error: 'Endpoint not found'
-  });
+  res.status(404).json({ error: 'Endpoint not found' });
 });
 
 // --------------------------------------------------
@@ -260,7 +296,5 @@ app.use((req, res) => {
 // --------------------------------------------------
 
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(
-    `HACKER 47 POWER API running on port ${PORT}`
-  );
+  console.log(`HACKER 47 POWER API running on port ${PORT}`);
 });
