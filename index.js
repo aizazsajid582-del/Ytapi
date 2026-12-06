@@ -13,7 +13,8 @@ async function getClient() {
             lang: 'en',
             location: 'US',
             retrieve_player: true,
-            enable_session_cache: true
+            enable_session_cache: true,
+            client_type: 'ANDROID' // YEH LINE YOUTUBE KO BLOCK KARNE SE ROKEGI
         });
     }
     return ytClient;
@@ -26,22 +27,22 @@ app.get('/download', async (req, res) => {
     try {
         const yt = await getClient();
         
-        // Naya aur simple tareeqa direct download karne ka
+        console.log(`Fetching audio for: ${videoId}`);
         const stream = await yt.download(videoId, {
             type: 'audio',
             quality: 'best',
-            format: 'mp4' // Force mp4 (m4a) format for WhatsApp
+            format: 'mp4'
         });
 
         res.header('Content-Type', 'audio/mp4');
         res.header('Content-Disposition', `attachment; filename="${videoId}.m4a"`);
         
-        // Stream ko Node.js format mein convert karke send karna
         const nodeStream = Readable.fromWeb(stream);
         nodeStream.pipe(res);
 
     } catch (error) {
-        console.error('Download Error:', error.message);
+        // Asal error ko console mein print karega taake pata chale
+        console.error('Download Error Details:', error);
         res.status(500).json({ error: error.message });
     }
 });
