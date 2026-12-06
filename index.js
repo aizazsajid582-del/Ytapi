@@ -12,7 +12,10 @@ function authenticate(req, res, next) {
   if (!API_KEY) return next();
 
   if (req.get('x-api-key') !== API_KEY) {
-    return res.status(401).json({ status: false, error: 'Unauthorized' });
+    return res.status(401).json({
+      status: false,
+      error: 'Unauthorized'
+    });
   }
 
   next();
@@ -26,7 +29,7 @@ async function fetchJson(url) {
     const response = await fetch(url, {
       signal: controller.signal,
       headers: {
-        'User-Agent': 'HACKER-47-Audio-API/1.0 (audio search)'
+        'User-Agent': 'HACKER-47-Audio-API/1.0'
       }
     });
 
@@ -41,25 +44,78 @@ async function fetchJson(url) {
 }
 
 function cleanText(value) {
-  if (Array.isArray(value)) return value.join(', ');
+  if (Array.isArray(value)) {
+    return value.map((item) => String(item || '').trim()).filter(Boolean).join(', ');
+  }
+
   return String(value || '').trim();
 }
 
 function safeFilename(value) {
   return String(value || 'audio')
-    .replace(/[<>:"/\\\\|?*\\x00-\\x1F]/g, '')
+    .replace(/[<>:"/\\|?*\x00-\x1F]/g, '')
     .trim()
     .slice(0, 120) || 'audio';
 }
 
+function getExtension(filename) {
+  const name = String(filename || '').toLowerCase();
+  const dotIndex = name.lastIndexOf('.');
+
+  return dotIndex >= 0 ? name.slice(dotIndex + 1) : '';
+}
+
 function isAudioFile(file) {
-  const name = String(file?.name || '').toLowerCase();
-  const format = String(file?.format || '').toLowerCase();
+  if (!file || typeof file !== 'object') return false;
+
+  const name = String(file.name || '').toLowerCase();
+  const format = String(file.format || '').toLowerCase();
+
+  const audioExtensions = [
+    'mp3',
+    'm4a',
+    'mp4',
+    'ogg',
+    'oga',
+    'opus',
+    'flac',
+    'wav',
+    'aac',
+    'wma',
+    'aiff',
+    'aif'
+  ];
+
+  const audioFormats = [
+    'mp3',
+    'm4a',
+    'mpeg audio',
+    'ogg vorbis',
+    'ogg audio',
+    'opus',
+    'flac',
+    'wave',
+    'wav',
+    'aac',
+    'windows media audio',
+    'aiff',
+    'audio'
+  ];
+
+  const extension = getExtension(name);
 
   return (
-    /\\.(mp3|m4a|ogg|opus|flac|wav|aac|wma)$/i.test(name) ||
-    /^(mp3|m4a|ogg|opus|flac|wav|aac|windows media audio)$/i.test(format)
+    audioExtensions.includes(extension) ||
+    audioFormats.some((item) => format.includes(item))
   );
+}
+
+function getAudioPriority(file) {
+  const priority = ['mp3', 'm4a', 'ogg', 'opus', 'flac', 'wav', 'aac', 'wma'];
+  const extension = getExtension(file?.name);
+  const index = priority.indexOf(extension);
+
+  return index === -1 ? 999 : index;
 }
 
 // Health check
@@ -97,22 +153,27 @@ app.get('/search', authenticate, async (req, res) => {
       `https://archive.org/advancedsearch.php?${params.toString()}`
     );
 
-    const docs = data?.response?.docs || [];
+    const docs = Array.isArray(data?.response?.docs)
+      ? data.response.docs
+      : [];
 
     return res.json({
       status: true,
-      results: docs.map((item) => ({
-        id: item.identifier,
-        title: cleanText(item.title),
-        artist: cleanText(item.creator) || 'Unknown'
-      }))
+      results: docs
+        .filter((item) => item?.identifier)
+        .map((item) => ({
+          id: item.identifier,
+          title: cleanText(item.title) || item.identifier,
+          artist: cleanText(item.creator) || 'Unknown'
+        }))
     });
   } catch (error) {
     console.error('[Search] Error:', error.message);
 
     return res.status(502).json({
       status: false,
-      error: 'Audio search failed'
+      error: 'Audio search failed',
+      detail: error.message
     });
   }
 });
@@ -144,17 +205,11 @@ app.get('/download', authenticate, async (req, res) => {
       });
     }
 
-    // Prefer MP3, then M4A, then other supported audio formats.
-    const priority = ['mp3', 'm4a', 'ogg', 'opus', 'flac', 'wav', 'aac', 'wma'];
-
-    audioFiles.sort((a, b) => {
-      const extA = String(a.name).split('.').pop().toLowerCase();
-      const extB = String(b.name).split('.').pop().toLowerCase();
-      return priority.indexOf(extA) - priority.indexOf(extB);
-    });
+    // Preferred formats first; unknown formats go last.
+    audioFiles.sort((a, b) => getAudioPriority(a) - getAudioPriority(b));
 
     const file = audioFiles[0];
-    const encodedPath = file.name
+    const encodedPath = String(file.name)
       .split('/')
       .map((part) => encodeURIComponent(part))
       .join('/');
@@ -162,12 +217,22 @@ app.get('/download', authenticate, async (req, res) => {
     const downloadUrl =
       `https://archive.org/download/${encodeURIComponent(identifier)}/${encodedPath}`;
 
-    const upstream = await fetch(downloadUrl, {
-      redirect: 'follow',
-      headers: {
-        'User-Agent': 'HACKER-47-Audio-API/1.0 (audio download)'
-      }
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT);
+
+    let upstream;
+
+    try {
+      upstream = await fetch(downloadUrl, {
+        signal: controller.signal,
+        redirect: 'follow',
+        headers: {
+          'User-Agent': 'HACKER-47-Audio-API/1.0 (audio download)'
+        }
+      });
+    } finally {
+      clearTimeout(timer);
+    }
 
     if (!upstream.ok || !upstream.body) {
       throw new Error(`Archive audio download returned HTTP ${upstream.status}`);
@@ -189,7 +254,6 @@ app.get('/download', authenticate, async (req, res) => {
     res.setHeader('X-Audio-Artist', encodeURIComponent(artist));
     res.setHeader('Cache-Control', 'no-store');
 
-    // Forward the upstream stream without buffering the whole file.
     const { Readable } = await import('node:stream');
     Readable.fromWeb(upstream.body).pipe(res);
   } catch (error) {
@@ -207,6 +271,7 @@ app.get('/download', authenticate, async (req, res) => {
   }
 });
 
+// Unknown endpoint
 app.use((req, res) => {
   res.status(404).json({
     status: false,
